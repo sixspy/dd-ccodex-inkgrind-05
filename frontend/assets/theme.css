@@ -227,6 +227,16 @@ a {
   color: var(--ink-violet);
 }
 
+.tag.gray {
+  border-color: var(--ink-muted);
+  color: var(--ink-muted);
+}
+
+.tag.gray::before {
+  content: "● ";
+  color: var(--ink-muted);
+}
+
 .card-actions {
   margin-top: 8px;
   display: flex;

@@ -8,12 +8,17 @@
         <p class="lot-meta">仅可调度栏批次出现在此；试磨批次禁止标可售色号。</p>
         <table class="table-mini panel-card" style="display:block;overflow:auto">
           <thead>
-            <tr><th>批号</th><th>色相</th><th>标签</th><th>优先级</th><th>操作</th></tr>
+            <tr><th>批号</th><th>色相</th><th>粘度来源</th><th>标签</th><th>优先级</th><th>操作</th></tr>
           </thead>
           <tbody>
             <tr v-for="row in queue" :key="row.lot_id">
               <td>{{ row.lot_code }}</td>
               <td>{{ row.hue_name }}</td>
+              <td>
+                <span class="tag" :class="row.viscosity_source === 'instrument' ? 'ok' : 'gray'">
+                  {{ row.viscosity_source === 'instrument' ? '仪器数' : '未测/口述作废' }}
+                </span>
+              </td>
               <td>{{ row.label }}</td>
               <td>{{ row.priority }}</td>
               <td>

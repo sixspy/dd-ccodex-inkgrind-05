@@ -103,6 +103,15 @@
         body: JSON.stringify(payload),
       });
     },
+    instrumentStatus() {
+      return request("/api/viscosity/instrument-status");
+    },
+    heartbeat(online) {
+      return request("/api/viscosity/heartbeat", {
+        method: "POST",
+        body: JSON.stringify({ online }),
+      });
+    },
     dispatchQueue() {
       return request("/api/dispatch/queue");
     },

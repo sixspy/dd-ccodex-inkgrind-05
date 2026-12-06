@@ -6,6 +6,9 @@
       <div class="panel-page">
         <h2 style="margin-top:0">色样比对实验室</h2>
         <p class="lot-meta">ΔE 须在容差内方可锁定配方；试磨批次不得标可售色号。</p>
+        <p class="error-banner" v-if="viscometerOnline === false">
+          粘度计离线：实验室不得误用任何目测粘度，粘度栏只能为“未测”。
+        </p>
         <div class="panel-grid">
           <div class="panel-card">
             <h3>色样比对</h3>
@@ -64,12 +67,19 @@
       });
       const lockId = ref(2);
       const palette = ref([]);
+      const viscometerOnline = ref(null);
       const message = ref("");
       const compareResult = ref(null);
 
       async function loadPalette() {
         const data = await InkApi.palette();
         palette.value = data.references || [];
+        try {
+          const hb = await InkApi.instrumentStatus();
+          viscometerOnline.value = hb.instrument_online;
+        } catch (e) {
+          viscometerOnline.value = false;
+        }
       }
 
       async function compare() {
@@ -100,7 +110,7 @@
       }
 
       onMounted(loadPalette);
-      return { sw, lockId, palette, compare, lock, message, compareResult };
+      return { sw, lockId, palette, compare, lock, message, compareResult, viscometerOnline };
     },
   });
 })(window);

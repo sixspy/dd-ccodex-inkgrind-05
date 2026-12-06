@@ -15,6 +15,7 @@ from backend.cut_stubs.feed_solvent_same_pen import SamePenAlignError, assert_we
 from backend.cut_stubs.kettle_align_feed import KettleAlignError, assert_kettle_aligned_for_feed
 from backend.cut_stubs.solvent_valve_grind_timer import SolventValveTimerError, assert_valve_before_grind_timer
 from backend.sqlite_boot import Database, fetch_all, fetch_one, get_database
+from backend.viscometer_state import instrument_online
 
 router = APIRouter(tags=["kettles"])
 
@@ -23,7 +24,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def kettle_dict(row: dict[str, Any] | None) -> dict[str, Any]:
+def kettle_dict(row: dict[str, Any] | None, online: bool = False) -> dict[str, Any]:
     if not row:
         return {}
     return {
@@ -36,6 +37,8 @@ def kettle_dict(row: dict[str, Any] | None) -> dict[str, Any]:
         "solvent_valve_ok": bool(row["solvent_valve_ok"]),
         "last_wash_hue": row["last_wash_hue"],
         "wash_complete": bool(row["wash_complete"]),
+        # 釜旁连通灯与粘度台同一来源，不是釜自身字段。
+        "viscometer_online": online,
     }
 
 
@@ -45,7 +48,8 @@ def list_kettles(
     db: Database = Depends(get_database),
 ) -> dict[str, Any]:
     rows = fetch_all(db.conn, "SELECT * FROM kettle_units ORDER BY kettle_no")
-    return {"kettles": [kettle_dict(r) for r in rows]}
+    online = instrument_online(db.conn)
+    return {"kettles": [kettle_dict(r, online) for r in rows]}
 
 
 @router.get("/api/kettles/{kettle_no}")
@@ -62,7 +66,7 @@ def get_kettle(
         "SELECT * FROM feed_registrations WHERE kettle_no=? ORDER BY id DESC LIMIT 10",
         (kettle_no,),
     )
-    return {"kettle": kettle_dict(row), "recent_feeds": feeds}
+    return {"kettle": kettle_dict(row, instrument_online(db.conn)), "recent_feeds": feeds}
 
 
 class FeedBody(BaseModel):
@@ -123,7 +127,7 @@ def register_feed(
         (kettle_no, now, body.lot_id),
     )
     db.conn.commit()
-    return {"status": "recorded", "kettle": kettle_dict(fetch_one(db.conn, "SELECT * FROM kettle_units WHERE kettle_no=?", (kettle_no,)))}
+    return {"status": "recorded", "kettle": kettle_dict(fetch_one(db.conn, "SELECT * FROM kettle_units WHERE kettle_no=?", (kettle_no,)), instrument_online(db.conn))}
 
 
 class AlignBody(BaseModel):
@@ -143,7 +147,7 @@ def set_alignment(
     )
     db.conn.commit()
     row = fetch_one(db.conn, "SELECT * FROM kettle_units WHERE kettle_no=?", (kettle_no,))
-    return {"kettle": kettle_dict(row)}
+    return {"kettle": kettle_dict(row, instrument_online(db.conn))}
 
 
 class ValveBody(BaseModel):
@@ -162,7 +166,7 @@ def set_valve(
         (1 if body.ok else 0, kettle_no),
     )
     db.conn.commit()
-    return {"kettle": kettle_dict(fetch_one(db.conn, "SELECT * FROM kettle_units WHERE kettle_no=?", (kettle_no,)))}
+    return {"kettle": kettle_dict(fetch_one(db.conn, "SELECT * FROM kettle_units WHERE kettle_no=?", (kettle_no,)), instrument_online(db.conn))}
 
 
 @router.post("/api/kettles/{kettle_no}/grind-timer")
@@ -199,4 +203,4 @@ def release_channel(
     field = "channel_a_open" if ch == "A" else "channel_b_open"
     db.conn.execute(f"UPDATE kettle_units SET {field}=1 WHERE kettle_no=?", (kettle_no,))
     db.conn.commit()
-    return {"kettle": kettle_dict(fetch_one(db.conn, "SELECT * FROM kettle_units WHERE kettle_no=?", (kettle_no,)))}
+    return {"kettle": kettle_dict(fetch_one(db.conn, "SELECT * FROM kettle_units WHERE kettle_no=?", (kettle_no,)), instrument_online(db.conn))}

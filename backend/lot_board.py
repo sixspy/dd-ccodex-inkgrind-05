@@ -19,6 +19,8 @@ from backend.sqlite_boot import (
     fetch_one,
     get_database,
 )
+from backend.viscometer_state import instrument_online
+from backend.viscosity_desk import official_viscosity
 
 router = APIRouter(tags=["board"])
 
@@ -53,6 +55,15 @@ def lot_card(conn, lot_id: int) -> dict[str, Any]:
         "SELECT * FROM viscosity_readings WHERE lot_id=? ORDER BY id DESC LIMIT 3",
         (lot_id,),
     )
+    online = instrument_online(conn)
+    # 看板粘度签与连通灯必须和粘度台同一来源：仪器离线时任何厘泊都算口述顶替。
+    official = official_viscosity(conn, lot_id) if online else None
+    if official is not None:
+        visc_status = "通过" if 18.0 <= official["reading_cp"] <= 42.0 else "未通过"
+        visc_cp = official["reading_cp"]
+    else:
+        visc_status = "未测"
+        visc_cp = None
     return {
         "id": lot["id"],
         "lot_code": lot["lot_code"],
@@ -65,7 +76,10 @@ def lot_card(conn, lot_id: int) -> dict[str, Any]:
         "lock_effective_at": lot["lock_effective_at"],
         "fineness_pass": bool(lot["fineness_pass"]),
         "fineness_hegman": lot["fineness_hegman"],
-        "viscosity_pass": bool(lot["viscosity_pass"]),
+        # 看板不单独自报：粘度签只能由「仪器在线 + 正式读数」点亮。
+        "viscosity_pass": bool(online and official is not None and lot["viscosity_pass"]),
+        "viscosity": {"status": visc_status, "reading_cp": visc_cp},
+        "viscometer_online": online,
         "swatch_compared": bool(lot["swatch_compared"]),
         "batch_archived": bool(lot["batch_archived"]),
         "hue": {"l": lot["hue_l"], "a": lot["hue_a"], "b": lot["hue_b"]},
@@ -203,6 +217,9 @@ def advance_lot(
     # 只能前进一栏
     if COLUMN_ORDER[target] != COLUMN_ORDER[current] + 1:
         raise HTTPException(status_code=400, detail="只能移入下一栏")
+    if target == "可调度" and not instrument_online(db.conn):
+        # 粘度计未通时不许把批次送进调度：目测顶替的粘度不能拿去排产。
+        raise HTTPException(status_code=422, detail="粘度计未通，禁止把批次送入可调度栏")
     try:
         assert_fineness_before_release(lot, target)
         if target in ("可调度",) and current == "已锁定配方":
@@ -315,7 +332,12 @@ def apply_release_stamp(
     db: Database = Depends(get_database),
 ) -> dict[str, Any]:
     lot = fetch_one(db.conn, "SELECT * FROM ink_lots WHERE id=?", (lot_id,))
-    if not lot or not lot["fineness_pass"] or not lot["viscosity_pass"]:
+    if (
+        not lot
+        or not lot["fineness_pass"]
+        or not lot["viscosity_pass"]
+        or not instrument_online(db.conn)
+    ):
         raise HTTPException(status_code=422, detail="细度或粘度未达标，无法双戳")
     db.conn.execute(
         "UPDATE ink_lots SET release_stamped=1, updated_at=? WHERE id=?",

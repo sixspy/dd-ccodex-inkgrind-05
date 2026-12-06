@@ -63,11 +63,15 @@ const LotDrawer = {
         <h3>质检戳</h3>
         <div class="tag-row">
           <span class="tag" :class="lot.fineness_pass ? 'ok' : 'warn'">细度</span>
-          <span class="tag" :class="lot.viscosity_pass ? 'ok' : 'warn'">粘度</span>
+          <span class="tag" :class="lot.viscometer_online ? (lot.viscosity_pass ? 'ok' : 'warn') : 'gray'">
+            粘度{{ lot.viscometer_online ? '' : '·未测' }}
+          </span>
           <span class="tag" :class="lot.swatch_compared ? 'ok' : 'warn'">色样</span>
           <span class="tag" :class="lot.release_stamped ? 'ok' : 'warn'">双戳</span>
         </div>
-        <p class="lot-meta">Hegman {{ lot.fineness_hegman ?? '—' }} · 试磨 {{ lot.trial_batch ? '是' : '否' }}</p>
+        <p class="lot-meta">
+          Hegman {{ lot.fineness_hegman ?? '—' }} · 粘度 {{ lot.viscosity?.reading_cp ?? '未测' }} cP · 试磨 {{ lot.trial_batch ? '是' : '否' }}
+        </p>
       </div>
       <div class="drawer-section">
         <h3>细度录入</h3>
@@ -79,12 +83,15 @@ const LotDrawer = {
       </div>
       <div class="drawer-section">
         <h3>粘度录入</h3>
+        <p class="lot-meta" :class="lot.viscometer_online ? '' : 'error-banner'">
+          {{ lot.viscometer_online ? '粘度计连通 · 只收仪器读数' : '粘度计离线 · 只能记未测，目测不许顶替' }}
+        </p>
         <div class="field">
           <label>粘度 cP</label>
-          <input type="number" v-model.number="visc" step="0.1" />
+          <input type="number" v-model.number="visc" step="0.1" :disabled="!lot.viscometer_online" />
         </div>
-        <label class="lot-meta"><input type="checkbox" v-model="instrumentOnline" /> 粘度计在线</label>
-        <button class="btn" :disabled="busy" style="margin-top:6px" @click="emitVisc">提交粘度</button>
+        <button class="btn" :disabled="busy || !lot.viscometer_online" style="margin-top:6px" @click="emitVisc">提交仪器读数</button>
+        <button class="btn" :disabled="busy" style="margin-left:6px" @click="emitUntested">记未测</button>
       </div>
       <div class="drawer-section">
         <h3>流转</h3>
@@ -110,7 +117,6 @@ const LotDrawer = {
   setup(props, { emit }) {
     const hegman = ref(7.0);
     const visc = ref(28);
-    const instrumentOnline = ref(true);
     watch(
       () => props.lot,
       (l) => {
@@ -119,13 +125,20 @@ const LotDrawer = {
       { immediate: true }
     );
     function emitVisc() {
+      // 连通状态由服务端心跳判定；这里只说"仪器读数"，不自报在线。
       emit("viscosity", {
         reading_cp: visc.value,
-        instrument_online: instrumentOnline.value,
+        reading_source: "instrument",
         eye_substitute_flag: false,
       });
     }
-    return { hegman, visc, instrumentOnline, emitVisc, formatHue };
+    function emitUntested() {
+      emit("viscosity", {
+        reading_source: "eye",
+        operator_note: "学徒目测，仅记未测",
+      });
+    }
+    return { hegman, visc, emitVisc, emitUntested, formatHue };
   },
 };
 
@@ -138,6 +151,9 @@ const MotionCard = {
       <div class="lot-meta">{{ card.hue_name }} · 釜 {{ card.kettle_no || '未绑定' }}</div>
       <div class="tag-row">
         <span class="tag" :class="columnAccent(card.board_column)">{{ card.board_column }}</span>
+        <span class="tag" :class="card.viscometer_online ? (card.viscosity_pass ? 'ok' : 'warn') : 'gray'">
+          粘度{{ card.viscometer_online ? '' : '·未测' }}
+        </span>
         <span v-if="card.trial_batch" class="tag trial">试磨</span>
         <span v-if="card.formula_locked" class="tag ok">已锁配方</span>
       </div>

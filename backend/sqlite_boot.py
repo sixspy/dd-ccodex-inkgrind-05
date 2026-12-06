@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Generator, Iterable
 
 _CONN_LOCK = threading.Lock()
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 
 DEFAULT_DB = os.environ.get(
     "INKGRIND_DB",
@@ -124,6 +124,15 @@ DDL_STATEMENTS: tuple[str, ...] = (
     );
     """,
     """
+    CREATE TABLE IF NOT EXISTS viscometer_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        online INTEGER NOT NULL DEFAULT 0,
+        heartbeat_at TEXT,
+        updated_by TEXT,
+        updated_at TEXT
+    );
+    """,
+    """
     CREATE TABLE IF NOT EXISTS viscosity_readings (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         lot_id INTEGER NOT NULL,
@@ -132,6 +141,22 @@ DDL_STATEMENTS: tuple[str, ...] = (
         eye_substitute_flag INTEGER NOT NULL DEFAULT 0,
         operator_note TEXT,
         taken_at TEXT NOT NULL,
+        FOREIGN KEY (lot_id) REFERENCES ink_lots(id)
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS viscosity_shadow_readings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        lot_id INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT '未测',
+        reading_cp REAL,
+        instrument_online INTEGER NOT NULL DEFAULT 0,
+        recorded_by TEXT NOT NULL,
+        operator_note TEXT,
+        recorded_at TEXT NOT NULL,
+        promoted_at TEXT,
+        promoted_reading_cp REAL,
+        promoted_by TEXT,
         FOREIGN KEY (lot_id) REFERENCES ink_lots(id)
     );
     """,
@@ -214,7 +239,30 @@ def init_database(conn: sqlite3.Connection) -> None:
             "INSERT OR REPLACE INTO schema_meta(key,value) VALUES(?,?)",
             ("version", str(_SCHEMA_VERSION)),
         )
+        # 心跳默认离线：没有仪器心跳就不许出现任何正式粘度。
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO viscometer_state(id,online,heartbeat_at,updated_by,updated_at)
+            VALUES(1,0,NULL,NULL,?)
+            """,
+            (_utc_now(),),
+        )
         conn.commit()
+
+
+def reset_viscometer_offline(conn: sqlite3.Connection) -> None:
+    """种子/引导时仪器一律视为离线；正式粘度读数清空。"""
+    conn.execute(
+        """
+        INSERT INTO viscometer_state(id,online,heartbeat_at,updated_by,updated_at)
+        VALUES(1,0,NULL,NULL,?)
+        ON CONFLICT(id) DO UPDATE SET
+            online=0, heartbeat_at=NULL, updated_by=NULL, updated_at=excluded.updated_at
+        """,
+        (_utc_now(),),
+    )
+    conn.execute("DELETE FROM viscosity_readings")
+    conn.commit()
 
 
 def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -300,7 +348,8 @@ def load_seed_json(conn: sqlite3.Connection, fixtures_dir: Path | None = None) -
                 1 if lot.get("formula_locked") else 0,
                 1 if lot.get("fineness_pass") else 0,
                 lot.get("fineness_hegman"),
-                1 if lot.get("viscosity_pass") else 0,
+                # 种子批次粘度未过：正式粘度只认仪器事务，种子不给粘度戳。
+                0,
                 1 if lot.get("swatch_compared") else 0,
                 1 if lot.get("batch_archived") else 0,
                 lot.get("hue_l"),
@@ -352,8 +401,34 @@ def load_seed_json(conn: sqlite3.Connection, fixtures_dir: Path | None = None) -
     conn.commit()
 
 
+def _is_fresh_database(conn: sqlite3.Connection) -> bool:
+    has_lots = fetch_one(
+        conn,
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='ink_lots'",
+    )
+    if not has_lots:
+        return True
+    return fetch_one(conn, "SELECT COUNT(*) AS c FROM ink_lots")["c"] == 0
+
+
 def ensure_bootstrap(conn: sqlite3.Connection) -> None:
+    fresh = _is_fresh_database(conn)
     init_database(conn)
+    if fresh:
+        # 首次装载种子：仪器一律视为离线，正式粘度栏清空。
+        reset_viscometer_offline(conn)
+        conn.execute("UPDATE ink_lots SET viscosity_pass=0")
+        conn.commit()
+    else:
+        # 既有库重启不得清正式读数；只在首次补一条离线心跳。
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO viscometer_state(id,online,heartbeat_at,updated_by,updated_at)
+            VALUES(1,0,NULL,NULL,?)
+            """,
+            (_utc_now(),),
+        )
+        conn.commit()
     existing = fetch_one(conn, "SELECT id FROM users WHERE username=?", ("mixer01",))
     if existing is None:
         now = _utc_now()

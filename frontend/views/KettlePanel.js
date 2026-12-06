@@ -13,8 +13,14 @@
               <span class="tag" :class="k.aligned ? 'ok' : 'warn'">对中 {{ k.aligned ? '是' : '否' }}</span>
               <span class="tag" :class="k.solvent_valve_ok ? 'ok' : 'warn'">溶剂阀</span>
               <span class="tag" :class="k.wash_complete ? 'ok' : 'warn'">清洗</span>
+              <span class="tag" :class="k.viscometer_online ? 'ok' : 'gray'">
+                {{ k.viscometer_online ? '粘度计连通' : '粘度计离线 · 未测' }}
+              </span>
             </div>
             <p class="lot-meta">占用批次 {{ k.occupied_lot_id || '空闲' }}</p>
+            <p v-if="!k.viscometer_online" class="error-banner">
+              釜况不放行目测：粘度计离线时不得以目测厘泊登记投料或报粘度。
+            </p>
             <div class="field">
               <label>批次 ID</label>
               <input v-model.number="feed.lot_id" type="number" />
